@@ -53,9 +53,25 @@ else
 
     @if (_result is not null)
     {
+        @if (_result.PricesCachedAt is { } pc)
+        {
+            <div class="notice warn" role="status">
+                Priserne kunne ikke hentes (@Short(_result.PricesError)) – viser de seneste hentede
+                fra @Stamp(pc).
+            </div>
+        }
         @if (_result.ForecastError is { } fe)
         {
-            <div class="notice warn" role="status">Prognosen kunne ikke hentes (@fe.Message) – kun offentliggjorte priser vises.</div>
+            <div class="notice warn" role="status">
+                @if (_result.ForecastCachedAt is { } fc)
+                {
+                    @($"Prognosen kunne ikke hentes ({Short(fe)}) – viser den seneste hentede fra {Stamp(fc)}.")
+                }
+                else
+                {
+                    @($"Prognosen kunne ikke hentes ({Short(fe)}) – kun offentliggjorte priser vises.")
+                }
+            </div>
         }
 
         <section class="card">
@@ -243,6 +259,16 @@ else
         var hours = (int)wait.TotalHours;
         return hours == 0 ? $"om {wait.Minutes} min" : $"om {hours} t {wait.Minutes} min";
     }
+
+    private static string Stamp(DateTimeOffset t) => t.ToLocalTime().ToString("ddd d. MMM 'kl.' HH':'mm");
+
+    // A 429 explains itself at great length; the status line is enough here.
+    private static string Short(Exception? ex) => ex switch
+    {
+        StromligningApiException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } => "for mange forespørgsler – prøv igen om lidt",
+        null => "ukendt fejl",
+        _ => ex.Message.Length > 120 ? ex.Message[..120] + "…" : ex.Message
+    };
 
     public void Dispose() => _cts?.Cancel();
 }

@@ -17,7 +17,10 @@ CultureInfo.DefaultThreadCurrentUICulture = danish;
 // with "Access-Control-Allow-Origin: *", so it can be called straight from the browser.
 builder.Services.AddSingleton(_ => new StromligningClient(
     new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, BuildInfo.UserAgent));
-builder.Services.AddSingleton<PriceService>();
+// Scoped because the cache uses IJSRuntime; in WebAssembly there is one scope, so it lives as
+// long as a singleton would.
+builder.Services.AddScoped<IResponseCache, LocalStorageResponseCache>();
+builder.Services.AddScoped<PriceService>();
 builder.Services.AddSingleton<CatalogService>();
 builder.Services.AddScoped<SetupStore>();
 

@@ -81,6 +81,11 @@ Task<PriceResult> GetPricesAsync(PriceQuery query, CancellationToken ct, DateTim
   precedence, and there is no gap or overlap where the forecast takes over.
 - **Forecast failures:** they don't fail the call. The published rows are returned and the error is in
   `PriceResult.ForecastError`. Cancelling through `ct` still throws.
+- **Fallback cache:** pass an `IResponseCache` to the constructor and every successful prices and
+  forecast response is stored. When a later request fails (429 Too Many Requests, offline, a server
+  error), the stored copy is used instead: `PriceResult.PricesCachedAt` / `ForecastCachedAt` say from
+  when, and `PricesError` / `ForecastError` say why. Stored prices are trimmed to the requested
+  window; if nothing usable is stored, the call fails as before.
 - **`PriceResult.Summary`:** cheapest, most expensive and average total, plus `Saving` and
   `SavingFraction`. It is `null` when there are no rows.
 - **`now`:** pins the clock, for example in tests.
@@ -208,6 +213,7 @@ property in the library doesn't silently change the file format.
 | `Models.cs` | API models and `Money` |
 | `PriceRow.cs` | `PriceRow`: `From`, `ToHourly`, `FromForecast` |
 | `PriceService.cs` | `PriceService`, `PriceQuery`, `PriceResult`, `PriceSummary` |
+| `IResponseCache.cs` | `IResponseCache`, `CachedResponse<T>` |
 | `PriceExporter.cs` | `PriceExporter`, `ExportFormat` |
 
 ## Adding an endpoint

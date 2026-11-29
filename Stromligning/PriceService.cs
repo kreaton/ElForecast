@@ -57,6 +57,21 @@ public sealed class PriceResult
     /// </summary>
     public Exception? ForecastError { get; init; }
 
+    /// <summary>
+    /// Set when the published prices could not be fetched and a stored copy from this time is
+    /// shown instead (<see cref="PricesError"/> says why).
+    /// </summary>
+    public DateTimeOffset? PricesCachedAt { get; init; }
+
+    /// <summary>Why the published prices came from the cache; null when they are fresh.</summary>
+    public Exception? PricesError { get; init; }
+
+    /// <summary>
+    /// Set when the forecast could not be fetched and a stored copy from this time is used
+    /// instead (<see cref="ForecastError"/> says why).
+    /// </summary>
+    public DateTimeOffset? ForecastCachedAt { get; init; }
+
     public int ForecastCount => Rows.Count(r => r.IsForecast);
 }
 
@@ -76,9 +91,21 @@ public sealed class PriceService
     /// </summary>
     public static readonly TimeSpan ForecastWindow = TimeSpan.FromDays(8);
 
-    private readonly StromligningClient _client;
+    private static readonly JsonSerializerOptions CacheJson = new(JsonSerializerDefaults.Web);
 
-    public PriceService(StromligningClient client) => _client = client;
+    private readonly StromligningClient _client;
+    private readonly IResponseCache? _cache;
+
+    /// <param name="client">The API client.</param>
+    /// <param name="cache">
+    /// Optional store for the last successful responses. With one, a failed request (for example
+    /// 429 Too Many Requests) falls back on the stored copy and the result says so.
+    /// </param>
+    public PriceService(StromligningClient client, IResponseCache? cache = null)
+    {
+        _client = client;
+        _cache = cache;
+    }
 
     /// <summary>
     /// Prices from the top of the current hour - so the period in progress is included - for
@@ -93,14 +120,39 @@ public sealed class PriceService
         var from = StartOfHour(now ?? DateTimeOffset.Now);
         var to = from + (query.IncludeForecast ? ForecastWindow : DefaultWindow);
 
-        var response = await _client.GetPricesAsync(
-            query.SupplierId, query.CustomerGroupId, query.ProductId, from, to, ct).ConfigureAwait(false);
+        DateTimeOffset? pricesCachedAt = null;
+        Exception? pricesError = null;
+        var pricesKey = $"prices|{query.SupplierId}|{query.CustomerGroupId}|{query.ProductId}";
+
+        PriceResponse response;
+        try
+        {
+            response = await _client.GetPricesAsync(
+                query.SupplierId, query.CustomerGroupId, query.ProductId, from, to, ct).ConfigureAwait(false);
+            await SaveAsync(pricesKey, response).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (IsFetchFailure(ex, ct))
+        {
+            var cached = await LoadAsync<PriceResponse>(pricesKey).ConfigureAwait(false);
+            if (cached?.Data is null)
+                throw;
+
+            // Only what is still ahead of us is of any use.
+            response = cached.Data;
+            response.Prices = response.Prices.Where(p => p.Date >= from && p.Date < to).ToList();
+            if (response.Prices.Count == 0)
+                throw;
+
+            pricesCachedAt = cached.FetchedAt;
+            pricesError = ex;
+        }
 
         var rows = response.Prices.Select(PriceRow.From).OrderBy(r => r.Start).ToList();
         if (query.Hourly)
             rows = PriceRow.ToHourly(rows);
 
         DateTimeOffset? forecastGeneratedAt = null;
+        DateTimeOffset? forecastCachedAt = null;
         Exception? forecastError = null;
 
         if (query.IncludeForecast)
@@ -111,17 +163,28 @@ public sealed class PriceService
             }
             else
             {
+                var forecastKey = $"forecast|{response.PriceArea}";
+                ForecastResponse? forecast = null;
                 try
                 {
-                    var forecast = await _client.GetForecastAsync(response.PriceArea, ct).ConfigureAwait(false);
+                    forecast = await _client.GetForecastAsync(response.PriceArea, ct).ConfigureAwait(false);
+                    await SaveAsync(forecastKey, forecast).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (IsFetchFailure(ex, ct))
+                {
+                    forecastError = ex;
+                    var cached = await LoadAsync<ForecastResponse>(forecastKey).ConfigureAwait(false);
+                    if (cached?.Data is not null)
+                    {
+                        forecast = cached.Data;
+                        forecastCachedAt = cached.FetchedAt;
+                    }
+                }
+
+                if (forecast is not null)
+                {
                     forecastGeneratedAt = forecast.GeneratedAt;
                     rows.AddRange(PriceRow.FromForecast(rows, forecast.Prices));
-                }
-                catch (Exception ex) when (ex is HttpRequestException or StromligningApiException or JsonException ||
-                                           (ex is OperationCanceledException && !ct.IsCancellationRequested))
-                {
-                    // The last case is HttpClient's timeout, as opposed to the caller cancelling.
-                    forecastError = ex;
                 }
             }
         }
@@ -135,8 +198,39 @@ public sealed class PriceService
             Rows = rows,
             Summary = PriceSummary.From(rows),
             ForecastGeneratedAt = forecastGeneratedAt,
-            ForecastError = forecastError
+            ForecastError = forecastError,
+            ForecastCachedAt = forecastCachedAt,
+            PricesCachedAt = pricesCachedAt,
+            PricesError = pricesError
         };
+    }
+
+    // HttpClient's timeout surfaces as OperationCanceledException without the caller cancelling.
+    private static bool IsFetchFailure(Exception ex, CancellationToken ct) =>
+        ex is HttpRequestException or StromligningApiException or JsonException ||
+        (ex is OperationCanceledException && !ct.IsCancellationRequested);
+
+    private async Task SaveAsync<T>(string key, T data)
+    {
+        if (_cache is null)
+            return;
+        var entry = new CachedResponse<T> { FetchedAt = DateTimeOffset.Now, Data = data };
+        await _cache.SaveAsync(key, JsonSerializer.Serialize(entry, CacheJson)).ConfigureAwait(false);
+    }
+
+    private async Task<CachedResponse<T>?> LoadAsync<T>(string key)
+    {
+        if (_cache is null)
+            return null;
+        try
+        {
+            var json = await _cache.LoadAsync(key).ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(json) ? null : JsonSerializer.Deserialize<CachedResponse<T>>(json, CacheJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public static DateTimeOffset StartOfHour(DateTimeOffset value) =>
