@@ -94,7 +94,7 @@ dotnet run --project ElForecast     # http://localhost:5276
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed in each deployed version. It is rebuilt from the commit history after every deploy (`.github/workflows/changelog.yml`).
+See [CHANGELOG.md](https://github.com/kreaton/ElForecast/blob/changelog/CHANGELOG.md) for what changed in each deployed version. It is rebuilt from the commit history after every deploy (`.github/workflows/changelog.yml`).
 
 ## License & Authorship
 
