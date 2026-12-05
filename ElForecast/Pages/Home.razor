@@ -43,7 +43,7 @@ else
                 · <a href="?vis=opsaetning">skift</a>
             </p>
         </div>
-        <button class="btn" @onclick="LoadAsync" disabled="@_loading">@(_loading ? "Henter…" : "Opdater")</button>
+        <button class="btn refresh" @onclick="LoadAsync" disabled="@_loading">@(_loading ? "Henter…" : "Opdater")</button>
     </div>
 
     @if (_error is not null)
