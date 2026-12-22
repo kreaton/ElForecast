@@ -6,7 +6,7 @@
 ![.NET 10](https://img.shields.io/badge/.NET-10-lightgrey)
 [![GitHub stars](https://img.shields.io/github/stars/kreaton/ElForecast?style=flat&logo=github&color=yellow)](https://github.com/kreaton/ElForecast/stargazers)
 
-⭐ If El Forecast earns a place on your machine, [star it on GitHub](https://github.com/kreaton/ElForecast) — it's free, made by one developer, and stars are how other people find it.
+⭐ If El Forecast earns a place on your machine, [star it on GitHub](https://github.com/kreaton/ElForecast) — it's free, made by one developer, and stars are how other people find it. I'd also be grateful if you [buy me a coffee ☕](https://www.buymeacoffee.com/phejndorf) to show your appreciation.
 
 ![El Forecast: know when electricity is cheap](docs/banner.png)
 
